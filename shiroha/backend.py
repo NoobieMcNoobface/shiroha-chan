@@ -1786,20 +1786,29 @@ class Backend:
         if vnsaves is None:
             change.problems = [say("changes_page.the_synced_folder_is_not_set_up")]
             return change
-        if self._offer(game):  # another device was first
+        if self._offer(game) or self._left_behind(game):  # another device was first, or this one before
             return self.accept(name, folder=folder)
         problem = syncthing.folder_problem(self._connect, folder)
         if problem:
             change.problems = [short_text(problem)]
             return change
 
-        plan = linking.make_plan(game, folder, vnsaves)
+        own = self.unsynced.names(linking.folder_name(game.name))
+        plan = linking.make_plan(game, folder, vnsaves, left_out=own)
+
+        def arrival_problem():  # an empty folder can also mean that its saves are still on their way
+            return syncthing.arrival_problem(self._connect, plan.target.name) if plan.empty else ""
+
+        problem = arrival_problem()
+        if problem:
+            change.problems, change.arriving = [problem], True
+            return change
 
         def action():
-            problem = syncthing.folder_problem(self._connect, folder)
+            problem = syncthing.folder_problem(self._connect, folder) or arrival_problem()
             if problem:
                 raise linking.LinkError(problem)
-            entry = linking.link(game, folder, vnsaves, self.journal, cloud_ok=bool(plan.warning))
+            entry = linking.link(game, folder, vnsaves, self.journal, cloud_ok=bool(plan.warning), left_out=own)
             self.store.clear(name)
             self.list.add([game], self.library.games)
             return say("changes_page.the_saves_are_linked_the_originals_are", folder=short(entry["backup"]))
@@ -1963,6 +1972,12 @@ class Backend:
         offers = [o for o in self._offers() if o.game is not None and o.game.app_id == game.app_id]
         return next((o for o in offers if o.source), offers[0] if offers else None)
 
+    def _left_behind(self, game):
+        """The saves of this game that are still in the synced folder from before, if no other device uses them."""
+        vnsaves = self.settings.vnsaves
+        return None if vnsaves is None else notes.left_behind(
+            vnsaves, self.settings.device_id, game, self.library.games, self.journal, self.unsynced.names)
+
     def _lost(self, name):
         """Return the link of this game, if it is gone, and the game. Else None, None."""
         fits = [e for e in self.journal.active_links() if e["game"] == name]
@@ -1984,7 +1999,7 @@ class Backend:
         return place
 
     def accept(self, name, keep=None, create=False, folder=None):
-        """Link to saves that came from another device, or link again if the link of this game is gone.
+        """Link to saves that came from another device, or link again if the link of this game is gone or was undone.
         folder: the user says where they go."""
         # Only with "here" the saves of this device become the entrusted ones.
         use = say("common.link_the_saves") if keep == "here" else say("common.use_the_entrusted_saves")
@@ -2001,14 +2016,16 @@ class Backend:
             offer = notes.Offer("", name, Path(again["target"]), {"inside": Path(again["source"]).name}, game, place)
         else:
             game = self._game(name, True)
-            offer = self._offer(game)
+            offer = self._offer(game) or self._left_behind(game)
         if offer is None:
             raise linking.LinkError(say("common.these_saves_are_not_offered_any_more"))
-        if folder:
+        if folder and offer.before:  # chosen from the ones on this device, so there is nothing to work out
+            offer = replace(offer, source=Path(folder))
+        elif folder:
             folder = linking.save_folder_in(Path(folder), offer.entry["inside"])
             if folder != offer.source:
                 offer = replace(offer, source=folder, old=None)
-        change = Change(name if again else say("changes_page.from", name=name, device=offer.device),
+        change = Change(name if again or offer.before else say("changes_page.from", name=name, device=offer.device),
                         use, game=name,
                         browse=not offer.old, folder=folder, start=offer.source or game.folder)
         if offer.source is None:
@@ -2038,7 +2055,7 @@ class Backend:
         plan = linking.make_accept_plan(game, offer.source, offer.target, keep, create, **more)
         if plan.here == "different" and keep is None:
             change.choice = "keep"
-            change.question = say("changes_page.both_places_have_saves_which_ones_do") if again else ""
+            change.question = say("changes_page.both_places_have_saves_which_ones_do") if again or offer.before else ""
             change.files = ((say("common.this_devices_saves"), history.listing(
                 offer.source, skip=linking.SYNCTHINGS_OWN if old else ())),
                             (say("common.the_synced_saves"), history.listing(offer.target)))
@@ -2059,7 +2076,7 @@ class Backend:
             else:
                 entry = linking.accept(game, offer.source, offer.target, self.journal, keep, create,
                                        cloud_ok=bool(plan.warning), unsynced=self.unsynced.prepare(
-                                           self._connect, offer.target.name), again=again)
+                                           self._connect, offer.target.name), again=again or offer.record)
             self.list.add([game], self.library.games)
             kept = [short(path) for path in (entry["backup"], entry["aside"]) if path]
             return "\n".join([say("changes_page.the_saves_are_linked")]

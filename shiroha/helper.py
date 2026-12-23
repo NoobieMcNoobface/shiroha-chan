@@ -438,6 +438,12 @@ class Helper:
                    else candidate.path.name, time=time.strftime("%Y-%m-%d %H:%M", time.localtime(candidate.newest)))
 
     def _link(self, game, source, vnsaves):
+        if notes.left_behind(vnsaves, self.settings.device_id, game, self.library.games, self.journal,
+                             self.unsynced.names):  # the user chooses between those and the ones here
+            where = notes.describe_place(game, source)
+            self._ask(game, say("helper.its_saves_were_found_and_older_ones", folder=notes.shown_place(where) if where
+                                else Path(source).name), source)
+            return
         plan = linking.make_plan(game, source, vnsaves)
         if plan.problems or plan.warning:
             self._ask(game, sentences(*plan.problems) or plan.warning)

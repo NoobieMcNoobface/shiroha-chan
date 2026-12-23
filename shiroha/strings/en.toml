@@ -6294,6 +6294,11 @@ other = "{folder} ({count} files, newest {time})"
 note = "Page Needs attention: a save folder to choose"
 voice = "plain"
 
+[helper.its_saves_were_found_and_older_ones]
+text = "Its saves were found ({folder}). The ones you entrusted before are still in the Shiroha-chan saves folder. Do you want to entrust this game’s saves again?"
+note = "Page Needs attention"
+voice = "plain"
+
 [helper.its_saves_were_found_do_you_want]
 text = "Its saves were found ({folder}). Do you want to entrust them to Shiroha-chan?"
 note = "Page Needs attention"
@@ -6741,6 +6746,11 @@ text = "Some files are in use by another program, such as a virus scanner. Try a
 note = "Entrusting saves to Shiroha-chan: error message"
 voice = "plain"
 
+[linking.move_aside_because_it_has_no_saves]
+text = "Move {folder} aside, because it has no saves in it"
+note = "Entrusting saves to Shiroha-chan, if its folder there is empty"
+voice = "plain"
+
 [linking.copy_files_from]
 one = "Copy 1 file ({size}) from {folder}"
 other = "Copy {count} files ({size}) from {folder}"
@@ -6778,7 +6788,7 @@ note = "Entrusting saves to Shiroha-chan"
 voice = "plain"
 
 [linking.the_synced_folder_already_has_saves_for]
-text = "The Shiroha-chan saves folder already has saves for this game, probably from another device."
+text = "The Shiroha-chan saves folder already has a folder with this name. It may belong to another game, so the app leaves it alone."
 note = "Entrusting saves to Shiroha-chan"
 voice = "plain"
 
@@ -10147,6 +10157,11 @@ voice = "plain"
 [cli.use_game_to_name_the_game_on]
 text = "Use --game to name the game on this device, or --folder for its save folder."
 note = "Command line, accept"
+voice = "plain"
+
+[cli.its_saves_were_entrusted_before]
+text = "The saves of {game} were entrusted before, and are still there. Use “accept” to entrust them again."
+note = "Command line, link"
 voice = "plain"
 
 [cli.from_2]

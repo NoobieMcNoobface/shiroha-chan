@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from . import __version__, saves
-from .linking import WAITING_FOLDER, game_of
+from .linking import DONE, WAITING_FOLDER, folder_name, game_of, has_saves, plain
 from .settings import write_json
 from .text import listing, place_name, say
 
@@ -405,6 +405,8 @@ class Offer:
     how: str = ""
     problem: str = ""
     old: object = None  # migrate.Old, if this device syncs these saves with an older folder
+    before: bool = False  # no other device shares them: they are from when they were entrusted here before
+    record: Optional[dict] = None  # the link that they had then, if this device still knows it
 
 
 def offers(vnsaves, own_id, games, windows=None, user_folders=None, known=None):
@@ -427,3 +429,31 @@ def offers(vnsaves, own_id, games, windows=None, user_folders=None, known=None):
             found.append(offer)
     known = {id(o.game) for o in found if o.source}  # another device told where it is
     return [o for o in found if o.entry["place"] != ELSEWHERE or id(o.game) not in known]
+
+
+def left_behind(vnsaves, own_id, game, games, journal, left_out=lambda folder: ()):
+    """Return an Offer for the saves of this game that stayed in the synced folder, or None.
+
+    They stay there when the user stops entrusting them, or uninstalls the app. This device's records say which
+    folder it was. If they are gone too, only the name of the folder can tell.
+    left_out: tells which files in a folder each device keeps for itself
+    """
+    vnsaves, last = Path(vnsaves), {}
+    if newer(vnsaves, own_id):
+        return None  # that device may use the folder, and this version can't read what it says
+    for entry in journal.entries():
+        if entry["state"] == DONE and entry["kind"] in ("link", "accept"):
+            last[plain(Path(entry["target"]).name)] = entry  # by name, because the synced folder can be moved
+    owners = {name: getattr(game_of(entry, games), "app_id", None) for name, entry in last.items()}
+    mine = sorted((last[name] for name, owner in owners.items() if owner == game.app_id),
+                  key=lambda entry: entry["id"], reverse=True)
+    found = [(vnsaves / Path(entry["target"]).name, entry) for entry in mine]
+    if owners.get(plain(folder_name(game.name))) is None:  # else it is known whose it is
+        found.append((_real_child(vnsaves, folder_name(game.name)), None))
+    used = {plain(entry["saves_in"]) for note in read_others(vnsaves, own_id) for entry in note["games"]}
+    used |= {plain(Path(entry["target"]).name) for entry in journal.active_links()}
+    for target, entry in found:
+        if plain(target.name) not in used and target.is_dir() and has_saves(target, left_out(target.name)):
+            return Offer("", game.name, target, {}, game, Path(entry["source"]) if entry else None,
+                         before=True, record=entry)
+    return None

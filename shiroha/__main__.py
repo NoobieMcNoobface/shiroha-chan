@@ -329,8 +329,14 @@ def link_saves(arguments):
         return 1
     journal = linking.Journal(arguments.state)
     _warn_unfinished(journal)
-    plan = linking.make_plan(game, source, vnsaves)
-    taken = syncthing.folder_problem(syncthing.connect, source)
+    left_out = Unsynced(Settings(arguments.state), journal)
+    if notes.left_behind(vnsaves, Settings(arguments.state).device_id, game, library.games, journal, left_out.names):
+        print(say("cli.its_saves_were_entrusted_before", game=game.name))
+        return 1
+    own = left_out.names(linking.folder_name(game.name))
+    plan = linking.make_plan(game, source, vnsaves, left_out=own)
+    taken = syncthing.folder_problem(syncthing.connect, source) or (
+        syncthing.arrival_problem(syncthing.connect, plan.target.name) if plan.empty else "")
     if taken:
         plan.problems.append(taken)
     undecided = plan.warning and not arguments.despite_cloud
@@ -348,7 +354,7 @@ def link_saves(arguments):
         return 1 if plan.problems else 0
     if taken or undecided:
         return 1
-    entry = linking.link(game, source, vnsaves, journal, cloud_ok=arguments.despite_cloud)
+    entry = linking.link(game, source, vnsaves, journal, cloud_ok=arguments.despite_cloud, left_out=own)
     print("\n" + say("cli.linked_your_original_saves_are_kept_in", folder=_short(entry["backup"])))
     store.clear(game.name)
     _keep_listed(arguments, game, library)
@@ -475,6 +481,14 @@ def accept_saves(arguments):
         if wanted in saves.plain(offer.title) or (
                 offer.game and _matches(offer.game, arguments.name)):
             found.setdefault(offer.target, offer)
+    if not found:  # saves that were entrusted here before
+        settings, journal = Settings(arguments.state), linking.Journal(arguments.state)
+        left_out = Unsynced(settings, journal)
+        for game in library.games:
+            offer = game.folder and _matches(game, arguments.name) and notes.left_behind(
+                settings.vnsaves, settings.device_id, game, library.games, journal, left_out.names)
+            if offer:
+                found[offer.target] = offer
     if len(found) != 1:
         print(say("cli.that_name_fits_games_from_your_other", count=len(found)))
         return 1
@@ -486,7 +500,7 @@ def accept_saves(arguments):
             print(say("cli.the_name_after_game_fits_games_here", count=len(games)))
             return 1
         game = games[0]
-        source = notes.local_folder(offer.entry, game)
+        source = offer.source if offer.before else notes.local_folder(offer.entry, game)
     source = arguments.folder or source
     if game is None or source is None:
         print(about(offer.title, offer.problem or say("cli.its_save_folder_is_not_known_here")))
@@ -514,7 +528,8 @@ def accept_saves(arguments):
     undecided = plan.warning and not arguments.despite_cloud
     if undecided:
         plan.problems.append(_despite_cloud())
-    print(say("cli.from_2", game=game.name, id=game.app_id, device=offer.device))
+    print("%s  [%d]" % (game.name, game.app_id) if offer.before else
+          say("cli.from_2", game=game.name, id=game.app_id, device=offer.device))
     for note in plan.notes + (check.notes if check else []):
         print("  " + note)
     if not plan.problems:
@@ -535,7 +550,7 @@ def accept_saves(arguments):
                                check.left_out, cloud_ok=arguments.despite_cloud, **choices)
     else:
         entry = linking.accept(
-            game, source, offer.target, journal, cloud_ok=arguments.despite_cloud,
+            game, source, offer.target, journal, cloud_ok=arguments.despite_cloud, again=offer.record,
             unsynced=left_out.prepare(syncthing.connect, offer.target.name), **choices)
     print("\n" + say("cli.linked"))
     for kept in (entry["backup"], entry["aside"]):

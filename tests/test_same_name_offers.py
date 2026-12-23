@@ -66,7 +66,7 @@ class SameNameTest(TempTest):
     def test_the_second_game_does_not_get_the_saves_of_the_first(self):
         change = self.app.link(NAME, self.source)
         self.assertEqual(change.choice, "")
-        self.assertIn("already has saves", " ".join(change.problems))
+        self.assertIn("may belong to another game", " ".join(change.problems))
         with self.assertRaisesRegex(linking.LinkError, "offered any more"):
             self.app.accept(NAME, "synced", folder=self.source)
         self.untouched()

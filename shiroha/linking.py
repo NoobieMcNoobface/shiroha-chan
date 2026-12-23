@@ -281,9 +281,10 @@ class Plan:
     problems: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     warning: str = ""  # about Steam Cloud. The user has to see it first. Also one of the notes
+    empty: bool = False  # its folder in the synced folder is there already, without any saves
 
     def steps(self):
-        return [
+        return ([say("linking.move_aside_because_it_has_no_saves", folder=self.target)] if self.empty else []) + [
             say("linking.copy_files_from", count=self.files, size=formats.size(self.size), folder=self.source),
             say("linking.check_that_the_copy_is_identical"),
             say("linking.put_the_copy_in", folder=self.target),
@@ -297,10 +298,20 @@ def _overlap(one, other):
     return one == other or one in other.parents or other in one.parents
 
 
-def make_plan(game, source, vnsaves, programs=None, old=""):
+def has_saves(folder, left_out=()):
+    """True unless this is surely a folder without any saves. left_out: files that each device keeps for itself"""
+    try:
+        return links.is_link(folder) or not Path(folder).is_dir() or bool(_without(_stamps(folder), left_out))
+    except (LinkError, OSError):
+        return True
+
+
+def make_plan(game, source, vnsaves, programs=None, old="", left_out=None):
     """Check everything that can be checked without changing anything.
 
     old: ID of the Syncthing folder that the user set up for exactly this folder, if it is moved.
+    left_out: the files that each device keeps for itself. If this is given, the game's folder in the synced
+    folder may be there already, as long as it has nothing else in it.
     """
     skip = SYNCTHINGS_OWN if old else ()
     source, vnsaves = Path(os.path.abspath(source)), Path(os.path.abspath(vnsaves))
@@ -320,7 +331,9 @@ def make_plan(game, source, vnsaves, programs=None, old=""):
     elif _overlap(source, vnsaves):
         problems.append(say("linking.the_save_folder_and_the_synced_folder"))
     elif os.path.lexists(plan.target):
-        problems.append(say("linking.the_synced_folder_already_has_saves_for"))
+        plan.empty = left_out is not None and not has_saves(plan.target, left_out)
+        if not plan.empty:
+            problems.append(say("linking.the_synced_folder_already_has_saves_for"))
     if problems:
         return plan  # a folder that is wrong is not searched any further
     if not vnsaves.is_dir():
@@ -448,16 +461,16 @@ def _set(journal, entry, **values):
     checkpoint("journal " + entry["step"])
 
 
-def link(game, source, vnsaves, journal, programs=None, cloud_ok=False, old=""):
+def link(game, source, vnsaves, journal, programs=None, cloud_ok=False, old="", left_out=None):
     """Link a save folder. Either all of it happens, or the saves stay as they were.
 
     cloud_ok: the user saw the warning about Steam Cloud, and wants to go on.
-    old: see make_plan. That folder has to be paused already.
+    old, left_out: see make_plan. The old folder has to be paused already.
     """
     skip = SYNCTHINGS_OWN if old else ()
     if journal.unfinished():
         raise LinkError(say("common.an_earlier_change_is_unfinished_it_has"))
-    plan = make_plan(game, source, vnsaves, programs, old)
+    plan = make_plan(game, source, vnsaves, programs, old, left_out)
     if plan.problems:
         raise LinkError(sentences(*plan.problems))
     if plan.warning and not cloud_ok:
@@ -466,15 +479,20 @@ def link(game, source, vnsaves, journal, programs=None, cloud_ok=False, old=""):
     entry = _new_entry("link", game.name, plan.source, plan.target)
     waiting = Path(vnsaves).resolve().parent / WAITING_FOLDER / entry["id"]
     backup = plan.source.with_name("%s.backup-%s" % (plan.source.name, entry["stamp"]))
-    if os.path.lexists(backup):
+    aside = backups_folder(plan.target) / ("%s.backup-%s" % (plan.target.name, entry["stamp"]))
+    if os.path.lexists(backup) or plan.empty and os.path.lexists(aside):
         raise LinkError(say("common.a_backup_with_this_name_already_exists"))
     entry.update(app_id=game.app_id, waiting=str(waiting), backup=str(backup),
-                 **({"old_folder": old} if old else {}))
+                 **({"old_folder": old} if old else {}), **({"aside": str(aside)} if plan.empty else {}))
     try:
         _set(journal, entry, step="copy")
         _copy_checked(plan.source, waiting, skip)
         before = _stamps(plan.source, skip)
         _set(journal, entry, step="publish")
+        if plan.empty:  # moved and not deleted, in case something came just now
+            aside.parent.mkdir(exist_ok=True)
+            os.rename(plan.target, aside)
+            checkpoint("set aside")
         os.rename(waiting, plan.target)
         checkpoint("published")
         _set(journal, entry, step="backup")
@@ -656,7 +674,7 @@ def accept(game, source, target, journal, keep=None, create=False, programs=None
            unsynced=(), old="", again=None):
     """Link this device's save folder to saves that came from the other device.
 
-    again: the link of this game that is gone. The new one takes its place.
+    again: the link of this game that is gone or was undone. The new one takes its place.
 
     Syncthing has to ignore the unsynced files already. old: see make_plan. That folder has
     to be paused already.
@@ -686,7 +704,9 @@ def accept(game, source, target, journal, keep=None, create=False, programs=None
                  aside=str(aside) if swap else "", **({"old_folder": old} if old else {}))
     if again:  # the other devices know the game by what the old record says
         entry.update({key: again[key] for key in ("linked_as", "old_folder", "where") if again.get(key)
-                      and (key != "where" or again["source"] == str(source))}, replaces=again["source"])
+                      and (key != "where" or again["source"] == str(source))})
+        if any(link["id"] == again["id"] for link in journal.active_links()):
+            entry["replaces"] = again["source"]
     try:
         before = None
         if swap:
@@ -912,6 +932,8 @@ def _recover_link(entry):
                 and not os.path.lexists(waiting):
             waiting.parent.mkdir(parents=True, exist_ok=True)
             os.rename(target, waiting)
+        if entry.get("aside") and Path(entry["aside"]).is_dir() and not os.path.lexists(target):
+            os.rename(entry["aside"], target)
         return UNDONE, say("linking.the_save_folder_is_unchanged")
 
     return STUCK, say("common.the_folders_are_not_as_expected_so", folder=source, folder2=backup)

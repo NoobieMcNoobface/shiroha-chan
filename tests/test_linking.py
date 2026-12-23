@@ -323,7 +323,7 @@ class LinkingTest(unittest.TestCase):
 
         m = self.mock()
         m.target.mkdir()
-        self.refused(m, "already has saves")
+        self.refused(m, "may belong to another game")
 
         m = self.mock()
         (m.source / ".stfolder").mkdir()
