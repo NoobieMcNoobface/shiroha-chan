@@ -1,0 +1,14 @@
+# Personal files: never commit
+private/
+CLAUDE.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+.pytest_cache/
+
+# Local Claude settings
+.claude/settings.local.json

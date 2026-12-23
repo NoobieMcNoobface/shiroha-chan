@@ -1,0 +1,4 @@
+# The same files run on Windows and SteamOS, so keep Linux line endings.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.vdf binary
